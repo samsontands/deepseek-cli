@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import inspect
 from pathlib import Path
 from typing import Any, Callable
 
@@ -15,38 +16,55 @@ from ..config import Config
 from ..goals import GoalManager, GoalStatus
 
 
-def _resolve_path(path: str) -> Path:
+def _resolve_path(config: Config, path: str, *, allow_outside: bool = False) -> Path:
     p = Path(path).expanduser()
     if not p.is_absolute():
-        p = Path.cwd() / p
+        p = config.cwd / p
+    p = p.resolve()
+    if (
+        not allow_outside
+        and config.sandbox in ("read-only", "workspace-write")
+        and not _is_relative_to(p, config.cwd)
+    ):
+        raise PermissionError(
+            f"sandbox '{config.sandbox}' forbids access outside {config.cwd}: {p}"
+        )
     return p
 
 
-def tool_read_file(path: str) -> str:
+def _is_relative_to(path: Path, base: Path) -> bool:
     try:
-        target = _resolve_path(path)
+        path.relative_to(base)
+        return True
+    except ValueError:
+        return False
+
+
+def tool_read_file(config: Config, path: str) -> str:
+    try:
+        target = _resolve_path(config, path)
         if not target.exists():
             return f"Error: File not found: {target}"
         if target.is_dir():
             return f"Error: {target} is a directory, not a file."
         return target.read_text(encoding="utf-8", errors="replace")
     except Exception as e:
-        return f"Error reading file: {e}"
+        return f"Error: reading file: {e}"
 
 
-def tool_write_file(path: str, content: str) -> str:
+def tool_write_file(config: Config, path: str, content: str) -> str:
     try:
-        target = _resolve_path(path)
+        target = _resolve_path(config, path)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
         return f"Successfully wrote to {target}"
     except Exception as e:
-        return f"Error writing file: {e}"
+        return f"Error: writing file: {e}"
 
 
-def tool_list_files(path: str = ".") -> str:
+def tool_list_files(config: Config, path: str = ".") -> str:
     try:
-        target = _resolve_path(path)
+        target = _resolve_path(config, path)
         if not target.exists():
             return f"Error: Path not found: {target}"
         if target.is_file():
@@ -57,7 +75,7 @@ def tool_list_files(path: str = ".") -> str:
             entries.append(f"{prefix}{entry.name}")
         return "\n".join(entries) if entries else "(empty directory)"
     except Exception as e:
-        return f"Error listing files: {e}"
+        return f"Error: listing files: {e}"
 
 
 def tool_run_command(command: str, timeout: int = 30) -> str:
@@ -81,12 +99,12 @@ def tool_run_command(command: str, timeout: int = 30) -> str:
     except subprocess.TimeoutExpired:
         return f"Error: Command timed out after {timeout} seconds"
     except Exception as e:
-        return f"Error running command: {e}"
+        return f"Error: running command: {e}"
 
 
-def tool_grep_search(pattern: str, path: str = ".") -> str:
+def tool_grep_search(config: Config, pattern: str, path: str = ".") -> str:
     try:
-        target = _resolve_path(path)
+        target = _resolve_path(config, path)
         if not target.exists():
             return f"Error: Path not found: {target}"
 
@@ -123,7 +141,7 @@ def tool_grep_search(pattern: str, path: str = ".") -> str:
             lines = "\n".join(lines_split[:200]) + "\n... (truncated)"
         return lines
     except Exception as e:
-        return f"Error searching: {e}"
+        return f"Error: searching: {e}"
 
 
 # ===== Goal Tools =====
@@ -392,7 +410,7 @@ class ToolRegistry:
 
         # Sandbox checks
         if self.config.sandbox == "read-only" and name in ("write_file", "run_command"):
-            return f"Error: Tool '{name}' is disabled in read-only sandbox mode."
+            return f"Error: sandbox 'read-only' forbids {name}"
 
         # Goal tools integration
         if name == "create_goal" and self.goal_manager:
@@ -456,7 +474,27 @@ class ToolRegistry:
 
         func = _TOOL_MAP[name]
         try:
+            if name in ("read_file", "write_file", "list_files", "grep_search"):
+                return func(self.config, **arguments)
             return func(**arguments)
+        except TypeError as e:
+            try:
+                signature = inspect.signature(func)
+                missing = [
+                    param_name for param_name, param in signature.parameters.items()
+                    if param.default is inspect.Parameter.empty
+                    and param.kind in (
+                        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                        inspect.Parameter.KEYWORD_ONLY,
+                    )
+                    and param_name != "config"
+                    and param_name not in arguments
+                ]
+            except (TypeError, ValueError):
+                missing = []
+            if missing:
+                return f"Error: tool '{name}' missing required argument '{missing[0]}'"
+            return f"Error: tool '{name}' called with invalid arguments: {e}"
         except Exception as e:
             return f"Error executing tool '{name}': {e}"
 

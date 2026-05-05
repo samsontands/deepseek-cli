@@ -82,6 +82,11 @@ class ErrorEvent(Event):
     kind: str = "error"
     message: str = ""
 
+    def __post_init__(self) -> None:
+        if self.kind != "error" and not self.message:
+            self.message = self.kind
+            self.kind = "error"
+
 
 @dataclass
 class WarningEvent(Event):
@@ -89,6 +94,11 @@ class WarningEvent(Event):
 
     kind: str = "warning"
     message: str = ""
+
+    def __post_init__(self) -> None:
+        if self.kind != "warning" and not self.message:
+            self.message = self.kind
+            self.kind = "warning"
 
 
 @dataclass

@@ -196,7 +196,7 @@ def cmd_exec(args: argparse.Namespace) -> int:
     config = _build_config(args)
     prompt = _resolve_prompt(args)
 
-    if not prompt:
+    if not prompt or not prompt.strip():
         print("Error: No prompt provided. Use 'deepseek exec <prompt>' or pipe to stdin.", file=sys.stderr)
         return 1
 
@@ -245,6 +245,16 @@ def cmd_config(args: argparse.Namespace) -> int:
     if args.action == "set":
         if not args.key or args.value is None:
             print("Error: both key and value required for 'set'", file=sys.stderr)
+            return 1
+        known_keys = sorted(
+            key for key in config.to_dict()
+            if key not in {"cwd", "config_path"}
+        )
+        if args.key not in known_keys:
+            print(
+                f"Error: unknown config key '{args.key}'. Known keys: {', '.join(known_keys)}",
+                file=sys.stderr,
+            )
             return 1
         save_user_config({args.key: args.value})
         print(f"Set {args.key} = {args.value}")

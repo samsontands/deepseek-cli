@@ -16,6 +16,7 @@ from rich.console import Console
 
 from .api import DeepSeekAPI, DeepSeekError
 from .config import Config
+from .goals import GoalManager
 
 
 class AgentStatus:
@@ -40,8 +41,9 @@ class Agent:
 
 
 class AgentManager:
-    def __init__(self, config: Config) -> None:
+    def __init__(self, config: Config, goal_manager: GoalManager | None = None) -> None:
         self.config = config
+        self.goal_manager = goal_manager
         self.agents: dict[str, Agent] = {}
         self.console = Console(stderr=True)
 
@@ -78,7 +80,7 @@ class AgentManager:
         api = DeepSeekAPI(self.config)
         from .tools.registry import ToolRegistry
 
-        tools = ToolRegistry(self.config, agent_manager=self)
+        tools = ToolRegistry(self.config, goal_manager=self.goal_manager, agent_manager=self)
         try:
             max_tool_rounds = 10
             final_message = ""

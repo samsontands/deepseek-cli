@@ -38,7 +38,7 @@ class ChatSession:
             session_id="interactive",
             persist_dir=config.cwd / ".deepseek" if config.session_persistence else None,
         )
-        self.agent_manager = AgentManager(config)
+        self.agent_manager = AgentManager(config, goal_manager=self.goal_manager)
         self.tools = ToolRegistry(config, self.goal_manager, self.agent_manager)
         self.messages: list[dict[str, Any]] = []
         self.console = Console()
@@ -203,17 +203,25 @@ class ChatSession:
                         name = func["name"]
                         try:
                             args = json.loads(func["arguments"])
-                        except json.JSONDecodeError:
-                            args = {}
+                        except json.JSONDecodeError as e:
+                            result = f"Error: invalid JSON in tool arguments: {e}. Please retry with valid JSON."
+                            self.console.print(f"[dim]❌ {name} invalid arguments[/dim]")
+                            self.messages.append(
+                                self.api.build_tool_result_message(tc["id"], result)
+                            )
+                            continue
 
                         self.console.print(f"[dim]🔧 Using tool: {name}...[/dim]")
                         result = await self.tools.execute(name, args)
+                        status = "failed" if result.startswith("Error:") or "Error executing" in result else "completed"
                         # Truncate long results for display
                         lines = result.strip().split("\n")
                         if len(lines) > 5:
-                            self.console.print(f"[dim]✅ {name} returned {len(lines)} lines[/dim]")
+                            icon = "❌" if status == "failed" else "✅"
+                            self.console.print(f"[dim]{icon} {name} returned {len(lines)} lines[/dim]")
                         else:
-                            self.console.print(f"[dim]✅ {name} done[/dim]")
+                            icon = "❌" if status == "failed" else "✅"
+                            self.console.print(f"[dim]{icon} {name} done[/dim]")
                         self.messages.append(
                             self.api.build_tool_result_message(tc["id"], result)
                         )

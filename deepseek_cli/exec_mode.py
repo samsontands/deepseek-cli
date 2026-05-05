@@ -50,7 +50,7 @@ class ExecSession:
             session_id="exec",
             persist_dir=config.cwd / ".deepseek" if config.session_persistence else None,
         )
-        self.agent_manager = AgentManager(config)
+        self.agent_manager = AgentManager(config, goal_manager=self.goal_manager)
         self.tools = ToolRegistry(config, self.goal_manager, self.agent_manager)
         self.messages: list[dict[str, Any]] = []
         self.canceled = False
@@ -197,13 +197,21 @@ class ExecSession:
                     name = func["name"]
                     try:
                         args = json.loads(func["arguments"])
-                    except json.JSONDecodeError:
-                        args = {}
+                    except json.JSONDecodeError as e:
+                        result = f"Error: invalid JSON in tool arguments: {e}. Please retry with valid JSON."
+                        self.processor.process(
+                            ItemCompletedEvent(name=name, result=result, status="failed")
+                        )
+                        self.messages.append(
+                            self.api.build_tool_result_message(tc["id"], result)
+                        )
+                        continue
 
                     self.processor.process(ItemStartedEvent(name=name, arguments=args))
                     result = await self.tools.execute(name, args)
+                    status = "failed" if result.startswith("Error:") or "Error executing" in result else "completed"
                     self.processor.process(
-                        ItemCompletedEvent(name=name, result=result, status="completed")
+                        ItemCompletedEvent(name=name, result=result, status=status)
                     )
                     self.messages.append(
                         self.api.build_tool_result_message(tc["id"], result)
